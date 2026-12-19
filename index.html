@@ -93,6 +93,8 @@
 <script>
 const $=id=>document.getElementById(id);
 const STORE='elis_ai_conversations_v2';
+const API_URL='https://elis-ai-api.alisanjooui9.workers.dev/';
+let sending=false;
 let conversations=readStore(),currentId=null,selectedFile=null,light=localStorage.getItem('elis_ai_theme')==='light';
 function readStore(){try{return JSON.parse(localStorage.getItem(STORE)||'[]')}catch{return[]}}
 function persist(){localStorage.setItem(STORE,JSON.stringify(conversations))}
@@ -103,7 +105,45 @@ function renderHistory(){const box=$('history');box.innerHTML='';if(!conversatio
 function renderMessages(){const c=current();$('welcome').classList.toggle('hidden',!!(c&&c.messages.length));$('thread').classList.toggle('hidden',!(c&&c.messages.length));$('thread').innerHTML='';if(!c)return;c.messages.forEach(m=>{const row=document.createElement('div');row.className='message '+(m.role==='user'?'user':'ai');const av=document.createElement('div');av.className='msg-avatar';av.textContent=m.role==='user'?'ش':'E';const body=document.createElement('div');body.className='msg-body';const name=document.createElement('div');name.className='msg-name';name.textContent=m.role==='user'?'شما':'ELIS AI';const bubble=document.createElement('div');bubble.className='bubble';bubble.textContent=m.text;body.append(name,bubble);if(m.file){const chip=document.createElement('div');chip.className='file-chip';chip.textContent='📎 '+m.file;body.append(chip)}row.append(av,body);$('thread').append(row)});$('content').scrollTop=$('content').scrollHeight}
 function openChat(id){currentId=id;renderHistory();renderMessages();closeMenu()}
 function newChat(){currentId=null;renderHistory();renderMessages();$('chatInput').focus();closeMenu()}
-function send(){const input=$('chatInput'),text=input.value.trim();if(!text&&!selectedFile)return;if(!currentId){const c={id:uid(),title:(text||selectedFile.name).slice(0,34),messages:[],updated:Date.now()};conversations.unshift(c);currentId=c.id}const c=current();c.messages.push({role:'user',text:text||'فایل پیوست شد',file:selectedFile?selectedFile.name:null});c.title=c.title||text.slice(0,34);c.updated=Date.now();conversations.sort((a,b)=>b.updated-a.updated);persist();input.value='';input.style.height='auto';selectedFile=null;renderAttachment();renderHistory();renderMessages();toast('پیام در گفتگو ذخیره شد؛ اتصال موتور پاسخ‌گویی هنوز انجام نشده است.')}
+async function send(){
+ const input=$('chatInput'),text=input.value.trim();
+ if(sending||!text&&!selectedFile)return;
+ if(selectedFile){toast('فعلاً تحلیل و بارگذاری فایل فعال نیست؛ لطفاً متن سؤال را ارسال کن.');if(!text)return}
+ if(!currentId){
+  const c={id:uid(),title:text.slice(0,34)||'گفت‌وگوی جدید',messages:[],updated:Date.now()};
+  conversations.unshift(c);currentId=c.id;
+ }
+ const c=current();
+ c.messages.push({role:'user',text,file:selectedFile?selectedFile.name:null});
+ c.title=c.title==='گفت‌وگوی جدید'&&text?text.slice(0,34):c.title;
+ c.updated=Date.now();
+ input.value='';input.style.height='auto';selectedFile=null;renderAttachment();
+ sending=true;$('sendBtn').disabled=true;$('sendBtn').textContent='…';
+ renderHistory();renderMessages();
+ const loading=document.createElement('div');
+ loading.className='message ai';loading.id='elisLoading';
+ loading.innerHTML='<div class="msg-avatar">E</div><div class="msg-body"><div class="msg-name">ELIS AI</div><div class="bubble">در حال فکر کردن…</div></div>';
+ $('thread').append(loading);$('content').scrollTop=$('content').scrollHeight;
+ try{
+  const response=await fetch(API_URL,{
+   method:'POST',
+   headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({messages:c.messages.map(m=>({role:m.role,content:m.text}))})
+  });
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(data.error?.message||data.error||data.message||('خطای سرور '+response.status));
+  const answer=data.choices?.[0]?.message?.content;
+  if(typeof answer!=='string'||!answer.trim())throw new Error('پاسخ معتبری از مدل دریافت نشد.');
+  c.messages.push({role:'assistant',text:answer.trim()});
+  c.updated=Date.now();conversations.sort((a,b)=>b.updated-a.updated);persist();
+ }catch(error){
+  c.messages.push({role:'assistant',text:'در دریافت پاسخ مشکلی پیش آمد: '+(error.message||'خطای نامشخص')+'\nلطفاً دوباره تلاش کن.'});
+  persist();
+ }finally{
+  sending=false;$('sendBtn').disabled=false;$('sendBtn').textContent='↑';
+  renderHistory();renderMessages();
+ }
+}
 function renderAttachment(){const p=$('attachPreview');p.innerHTML='';if(!selectedFile){p.classList.remove('show');return}p.classList.add('show');const s=document.createElement('span');s.textContent='📎 '+selectedFile.name;const b=document.createElement('button');b.className='remove-file';b.textContent='حذف';b.onclick=()=>{selectedFile=null;renderAttachment()};p.append(s,b)}
 function closeMenu(){$('sidebar').classList.remove('open');$('overlay').classList.remove('show')}
 $('newChat').onclick=newChat;$('sendBtn').onclick=send;$('chatInput').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}});$('chatInput').addEventListener('input',e=>{e.target.style.height='auto';e.target.style.height=Math.min(e.target.scrollHeight,160)+'px'});
